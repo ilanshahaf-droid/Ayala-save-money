@@ -319,7 +319,7 @@ function stopSync(){ if(channel){ sb.removeChannel(channel); channel=null; } cle
 document.addEventListener('visibilitychange', ()=>{ if(!document.hidden && S.me && S.me.family) refresh(); });
 
 async function logout(){
-  closeSheet(); stopSync(); await sb.auth.signOut();
+  closeSheet(); stopSync(); await sb.auth.signOut({ scope: 'local' });
   S = { settings:null, tx:[], req:[], loaded:{settings:false,tx:false}, online:true, canWrite:true, session:null, authChecked:true, me:null };
   role = null; lastBal = null; render();
 }

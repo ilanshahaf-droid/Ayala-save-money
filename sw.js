@@ -1,5 +1,5 @@
 // שומר את מעטפת האפליקציה כדי שתיפתח מהר; הנתונים תמיד מגיעים מהרשת
-const C = 'pm-shell-v2';
+const C = 'pm-shell-v3';
 const SHELL = ['./', 'index.html', 'config.js', 'manifest.json', 'icon.svg'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(C).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== C).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
