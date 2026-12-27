@@ -422,23 +422,28 @@ function walkCfg(st){
     bonus: st.walkBonus == null ? 5 : +st.walkBonus,
     streakBonus: st.walkStreakBonus == null ? 5 : +st.walkStreakBonus,
     walks: new Set(Array.isArray(st.walks) ? st.walks : []), off: new Set(Array.isArray(st.noSchool) ? st.noSchool : []),
-    from: /^\d{4}-\d{2}-\d{2}$/.test(st.walkRuleFrom||'') ? st.walkRuleFrom : null };
+    from: /^\d{4}-\d{2}-\d{2}$/.test(st.walkRuleFrom||'') ? st.walkRuleFrom : null,
+    resets: new Set(Array.isArray(st.walkResets) ? st.walkResets : []) };
 }
 // same rule as the server: every 5 school days walked in a row = bonus, every 20 = streak bonus.
 // "no school" days are skipped; today (not marked yet) doesn't break the run; a past school day without a walk does.
 function runInfo(c){
   const today = ymd(new Date());
   const d = c.from ? new Date(c.from+'T00:00:00') : (()=>{ const x = new Date(); x.setHours(0,0,0,0); x.setDate(x.getDate()-63); return x; })();
-  let run = 0; const m5 = [], m20 = [], at = {};
+  let run = 0, last = null; const m5 = [], m20 = [], at = {}, early = [];
   for(let i=0; i<800; i++){
     const k = ymd(d); if(k > today) break;
     if(c.days.includes(d.getDay())){
-      if(c.walks.has(k)){ run++; at[k] = run; if(run%5===0) m5.push(k); if(run%20===0) m20.push(k); }
+      if(c.walks.has(k)){
+        run++; at[k] = run; last = k; if(run%5===0) m5.push(k); if(run%20===0) m20.push(k);
+        // a bonus the parent gave early: the count toward the next 5 starts again (the 20-day streak goes on)
+        if(c.resets.has(k)){ early.push(k); run = Math.ceil(run/5)*5; }
+      }
       else if(!(c.off.has(k) || k === today)) run = 0;
     }
     d.setDate(d.getDate()+1);
   }
-  return { run, m5, m20, at };
+  return { run, m5, m20, at, early, last: run ? last : null };
 }
 function weekSun(offset){ const d = new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()-d.getDay()+7*offset); return d; }
 function sunOf(k){ const d = new Date(k+'T00:00:00'); d.setDate(d.getDate()-d.getDay()); return d; }
@@ -487,6 +492,7 @@ function walkHTML(st, ro, isP){
       <div class="nav"><button data-wk="-1" ${walkWeek<=-8?'disabled':''} aria-label="שבוע קודם">${arrow('M5 2l5 5-5 5')}</button><span>${label}</span><button data-wk="1" ${walkWeek>=(isP?4:0)?'disabled':''} aria-label="שבוע הבא">${arrow('M9 2L4 7l5 5')}</button></div></div>
     <div class="batt ${full?'full':''}"><div class="cell">${segs}</div><span class="nub"></span></div>
     <div class="ws"><span>${status}</span>${flames}</div>
+    ${isP && !ro && walkWeek === 0 && run % 5 > 0 && R.last ? `<div class="wearly"><button class="linkbtn" data-a="walkearly">🎁 לתת את הבונוס כבר עכשיו</button></div>` : ''}
   </div>`;
 }
 
@@ -503,9 +509,28 @@ function openWalkInfo(){
       <p><span class="ib">🔋</span>${fullTxt}</p>
       ${streakTxt ? `<p><span class="ib">🔥</span>${streakTxt}</p>` : ''}
     </div>
-    ${isP ? `<p class="hint" style="margin:12px 0 0">הרצף נמשך גם משבוע לשבוע. ימים בלי לימודים לא נספרים ולא שוברים את הרצף; יום לימודים שעבר בלי הליכה מתחיל אותו מחדש.<br>לחיצה על יום בסוללה: הלכה ← אין לימודים ← ריק. ימים בלי לימודים אפשר לסמן גם מראש.</p>`
+    ${isP ? `<p class="hint" style="margin:12px 0 0">הרצף נמשך גם משבוע לשבוע. ימים בלי לימודים לא נספרים ולא שוברים את הרצף; יום לימודים שעבר בלי הליכה מתחיל אותו מחדש.<br>לחיצה על יום בסוללה: הלכה ← אין לימודים ← ריק. ימים בלי לימודים אפשר לסמן גם מראש.<br>אפשר לתת את הבונוס גם לפני 5 ימים (למשל בסוף חודש) בכפתור "לתת את הבונוס כבר עכשיו", שמופיע רק אצלך. אחרי זה הספירה לבונוס הבא מתחילה מחדש, והרצף ל-20 יום נשמר.</p>`
           : `<p class="hint" style="margin:12px 0 0">בכל יום שהלכת לבית הספר, תסמני ותראי כמה התקדמת</p>`}
     <button class="primary" data-close style="margin-top:16px">הבנתי</button>`);
+}
+
+function openWalkEarly(){
+  const c = walkCfg(S.settings), R = runInfo(c), N = names();
+  const part = R.run % 5;
+  if(!part || !R.last) return;
+  openSheet(`<h3>🎁 בונוס הליכה מוקדם</h3>
+    <p class="hint" style="margin:0 0 14px">${esc(N.child)} הלכה ${part===1?'יום אחד':part+' ימים'} ברצף מתוך 5. אפשר לתת לה את הבונוס כבר עכשיו. הספירה לבונוס הבא תתחיל מחדש, והרצף ל-20 יום נשמר.</p>
+    <div class="field big"><label for="eam">סכום הבונוס (₪)</label><input id="eam" type="number" inputmode="decimal" min="0" step="0.5" value="${c.bonus}"></div>
+    <div class="err" id="eer"></div>
+    <button class="primary" id="ego" style="background:var(--mint)">מתן הבונוס</button>
+    <button class="ghost" data-close>ביטול</button>`, ()=>{
+    $('#ego').onclick = async ()=>{
+      const v = Math.round((+$('#eam').value||0)*100)/100;
+      if(!(v>0)){ $('#eer').textContent = 'צריך סכום גדול מאפס'; return; }
+      seen('cel5-'+R.last);
+      if(await safe(()=>write('kupa_walk_early', { p_date: R.last, p_amount: v }), `₪${fmt(v)} נוספו לקופת הבונוסים של ${N.child} 🎉`)) closeSheet();
+    };
+  });
 }
 
 async function tapWalk(k){
@@ -545,7 +570,8 @@ function celebrate(k){
   const c = walkCfg(S.settings), N = names(), isP = role==='parent', R = runInfo(c);
   const run = R.at[k] || 5;
   const streakHit = c.streakBonus > 0 && R.m20.includes(k);
-  const got = (c.bonus||0) + (streakHit ? c.streakBonus : 0);
+  const earlyTx = S.tx.find(t=>String(t.id||'').startsWith('walkearly-') && String(t.id).endsWith(k));
+  const got = (R.m5.includes(k) ? (c.bonus||0) : 0) + (earlyTx ? (+earlyTx.amount||0) : 0) + (streakHit ? c.streakBonus : 0);
   const title = isP ? `${esc(N.child)} הלכה ${run} ימים ברצף!`
     : pick([`כל הכבוד, ${esc(N.child)}!`, `איזה יופי, ${esc(N.child)}!`, `את אלופה, ${esc(N.child)}!`, `וואו, ${esc(N.child)}!`]);
   let body = isP ? `${run} ימי לימודים ברצף של הליכה לבית הספר.` : pick([`הלכת לבית הספר ${run} ימים ברצף. זה ממש לא מובן מאליו!`, `${run} ימים ברצף, יום אחרי יום. זה דורש התמדה, והצלחת!`, `${run} ימים של הליכה לבית הספר ברצף. את יכולה להיות גאה בעצמך!`]);
@@ -563,7 +589,7 @@ function maybePrompts(){
   const c = walkCfg(S.settings); if(!c.on) return;
   // 1) a 5-day bonus from the last two weeks that this device hasn't celebrated yet
   const R = runInfo(c), cut = (()=>{ const x = new Date(); x.setDate(x.getDate()-14); return ymd(x); })();
-  const todo = R.m5.filter(k=>k >= cut && !lsGet('cel5-'+k));
+  const todo = [...R.m5, ...R.early].sort().filter(k=>k >= cut && !lsGet('cel5-'+k));
   if(todo.length){ todo.forEach(k=>seen('cel5-'+k)); celebrate(todo[todo.length-1]); return; }
   // 2) daily reminder on opening the app (her account): school day, after 8:00, today not marked yet
   if(role !== 'child' || S.canWrite === false) return;
@@ -726,7 +752,11 @@ function renderMain(){
   app.querySelectorAll('[data-wk]').forEach(b=>b.onclick=()=>{ walkWeek=Math.min(role==='parent'?4:0,Math.max(-8,walkWeek+ +b.dataset.wk)); render(); });
   app.querySelectorAll('[data-flt]').forEach(b=>b.onclick=()=>{ det.filter=b.dataset.flt; render(); });
   app.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>openAction(b.dataset.a));
-  app.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{ if(confirm('למחוק את התנועה הזאת?')) safe(()=>store.delTx(b.dataset.del),'נמחק'); });
+  app.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{ if(!confirm('למחוק את התנועה הזאת?')) return;
+    const id = b.dataset.del;
+    // an early walk bonus is undone on the server, which also restores the count toward the next bonus
+    if(id.startsWith('walkearly-')) safe(()=>write('kupa_walk_early_undo', { p_id: id }), 'הבונוס בוטל');
+    else safe(()=>store.delTx(id),'נמחק'); });
   app.querySelectorAll('[data-ok]').forEach(b=>b.onclick=()=>approve(b.dataset.ok,true));
   app.querySelectorAll('[data-no]').forEach(b=>b.onclick=()=>approve(b.dataset.no,false));
   app.querySelectorAll('[data-dr]').forEach(b=>b.onclick=()=>safe(()=>store.delReq(b.dataset.dr)));
@@ -768,6 +798,7 @@ document.addEventListener('keydown', e=>{ if(e.key==='Escape') closeSheet(); });
 function openAction(a){
   if(a==='remind') return openRemind();
   if(a==='transfer') return openTransfer();
+  if(a==='walkearly') return openWalkEarly();
   if(a==='walkinfo') return openWalkInfo();
   const N = names(), st = S.settings, isP = role==='parent', by = isP?'parent':'child';
   if(a==='allow'){
