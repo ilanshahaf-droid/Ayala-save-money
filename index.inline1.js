@@ -376,6 +376,52 @@ function barsHTML(groups, total, color){
   return `<div class="bars">${rows.map(g=>`<div class="brow"><div class="bl"><span>${g.ic} ${esc(g.label)} <span style="color:var(--muted);font-size:14px">(${g.n})</span></span><span class="amt">₪${fmt(g.sum)}</span></div>
     <div class="bar"><i style="width:${total?Math.max(3,g.sum/total*100):0}%;background:${color}"></i></div></div>`).join('')}</div>`;
 }
+/* ---------- monthly summary ---------- */
+let sumMonth = 0; // 0 = this month, -1 = last month...
+function monthSummaryHTML(){
+  const now = new Date(), m0 = new Date(now.getFullYear(), now.getMonth()+sumMonth, 1), m1 = new Date(m0.getFullYear(), m0.getMonth()+1, 1);
+  const a = m0.getTime(), b = m1.getTime(), inMonth = t => t.ts>=a && t.ts<b;
+  const c = walkCfg(S.settings), today = ymd(now);
+  // school days so far (or the whole month, once it's over), without "no school" days
+  let school = 0, walked = 0;
+  for(const d = new Date(m0); d < m1; d.setDate(d.getDate()+1)){
+    const k = ymd(d); if(k > today) break;
+    if(!c.days.includes(d.getDay())) continue;
+    if(c.walks.has(k)) walked++;
+    else if(!c.off.has(k)) school++;
+  }
+  school += walked;
+  let allow = 0, walkB = 0, walkN = 0, otherB = 0, otherN = 0, req = 0, takes = 0;
+  S.tx.filter(inMonth).forEach(t=>{
+    const v = +t.amount||0;
+    if(t.type==='allowance') allow += v;
+    else if(t.type==='bonus' && t.walk){ walkB += v; walkN++; }
+    else if(t.type==='bonus'){ otherB += v; otherN++; }
+    else if(t.type==='request') req += v;
+    else if(t.type==='take') takes += v;
+  });
+  const bonus = walkB + otherB, total = allow + bonus + req + takes;
+  const parts = [];
+  if(allow) parts.push(`דמי כיס ₪${fmt(allow)}`);
+  if(walkB) parts.push(`בונוסי הליכה ₪${fmt(walkB)}`);
+  if(otherB) parts.push(`בונוסים אחרים ₪${fmt(otherB)}`);
+  if(req) parts.push(`בקשות ₪${fmt(req)}`);
+  let line = parts.join(' + ');
+  if(takes) line += `${line?' ':''}− משיכות ₪${fmt(Math.abs(takes))}`;
+  const name = m0.toLocaleDateString('he-IL', { month:'long', year:'numeric' });
+  const arrow = d => `<svg width="12" height="12" viewBox="0 0 14 14" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  return `<div class="msum">
+    <div class="msum-h"><b>📅 סיכום חודשי</b>
+      <div class="nav"><button data-sm="-1" ${sumMonth<=-12?'disabled':''} aria-label="חודש קודם">${arrow('M5 2l5 5-5 5')}</button><span>${esc(name)}</span><button data-sm="1" ${sumMonth>=0?'disabled':''} aria-label="חודש הבא">${arrow('M9 2L4 7l5 5')}</button></div></div>
+    <div class="msum-t">
+      <div><span class="ic" aria-hidden="true">🚶</span><b>${walked}${c.on && school ? `<small>/${school}</small>` : ''}</b><span class="k">ימי הליכה</span></div>
+      <div><span class="ic" aria-hidden="true">🎁</span><b>₪${fmt(bonus)}</b><span class="k">${walkN+otherN===1?'בונוס אחד':(walkN+otherN)+' בונוסים'}</span></div>
+      <div class="tot"><span class="ic" aria-hidden="true">🪙</span><b>₪${fmt(total)}</b><span class="k">דמי כיס סה"כ</span></div>
+    </div>
+    ${line ? `<div class="msum-l">${line}${sumMonth===0?' · החודש עוד לא נגמר':''}</div>` : `<div class="msum-l">אין עדיין דמי כיס או בונוסים בחודש הזה</div>`}
+  </div>`;
+}
+
 function detailsHTML(N, isP, ro){
   const [a,b] = rangeBounds(det.range);
   const inRange = S.tx.filter(t=>t.ts>=a && t.ts<b);
@@ -395,6 +441,7 @@ function detailsHTML(N, isP, ro){
   const list = inRange.filter(t => det.filter==='in' ? t.amount>0 : det.filter==='out' ? t.amount<0 : true);
   const net = tin - tout;
   return `
+    ${monthSummaryHTML()}
     <div class="seg">${RANGES.map(([k,l])=>`<button class="chip ${det.range===k?'on':''}" data-range="${k}">${l}</button>`).join('')}</div>
     <div class="stats" style="margin-top:12px">
       <div class="stat"><div class="v" style="color:var(--mint)">+₪${fmt(tin)}</div><div class="k">נכנס</div></div>
@@ -747,6 +794,7 @@ function renderMain(){
 
   $('#sw').onclick = openAccount;
   app.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{ tab=b.dataset.tab; render(); window.scrollTo(0,0); });
+  app.querySelectorAll('[data-sm]').forEach(b=>b.onclick=()=>{ sumMonth=Math.min(0,Math.max(-12,sumMonth+ +b.dataset.sm)); render(); });
   app.querySelectorAll('[data-range]').forEach(b=>b.onclick=()=>{ det.range=b.dataset.range; render(); });
   app.querySelectorAll('[data-walk]').forEach(b=>b.onclick=()=>tapWalk(b.dataset.walk));
   app.querySelectorAll('[data-wk]').forEach(b=>b.onclick=()=>{ walkWeek=Math.min(role==='parent'?4:0,Math.max(-8,walkWeek+ +b.dataset.wk)); render(); });
