@@ -470,27 +470,31 @@ function walkCfg(st){
     streakBonus: st.walkStreakBonus == null ? 5 : +st.walkStreakBonus,
     walks: new Set(Array.isArray(st.walks) ? st.walks : []), off: new Set(Array.isArray(st.noSchool) ? st.noSchool : []),
     from: /^\d{4}-\d{2}-\d{2}$/.test(st.walkRuleFrom||'') ? st.walkRuleFrom : null,
-    resets: new Set(Array.isArray(st.walkResets) ? st.walkResets : []) };
+    resets: new Set(Array.isArray(st.walkResets) ? st.walkResets : []),
+    sresets: new Set(Array.isArray(st.walkStreakResets) ? st.walkStreakResets : []) };
 }
 // same rule as the server: every 5 school days walked in a row = bonus, every 20 = streak bonus.
 // "no school" days are skipped; today (not marked yet) doesn't break the run; a past school day without a walk does.
 function runInfo(c){
   const today = ymd(new Date());
   const d = c.from ? new Date(c.from+'T00:00:00') : (()=>{ const x = new Date(); x.setHours(0,0,0,0); x.setDate(x.getDate()-63); return x; })();
-  let run = 0, last = null; const m5 = [], m20 = [], at = {}, early = [];
+  let run = 0, srun = 0, last = null; const m5 = [], m20 = [], at = {}, sat = {}, early = [], sEarly = [];
   for(let i=0; i<800; i++){
     const k = ymd(d); if(k > today) break;
     if(c.days.includes(d.getDay())){
       if(c.walks.has(k)){
-        run++; at[k] = run; last = k; if(run%5===0) m5.push(k); if(run%20===0) m20.push(k);
+        run++; srun++; at[k] = run; sat[k] = srun; last = k; if(run%5===0) m5.push(k);
+        if(srun>=20){ m20.push(k); srun = 0; }
         // a bonus the parent gave early: the count toward the next 5 starts again (the 20-day streak goes on)
-        if(c.resets.has(k)){ early.push(k); run = Math.ceil(run/5)*5; }
+        if(c.resets.has(k)){ early.push(k); const dl = Math.ceil(run/5)*5 - run; run += dl; srun = (srun+dl) % 20; }
+        // a streak bonus the parent gave early (e.g. at the end of a month): the count toward 20 starts again
+        if(c.sresets.has(k)){ sEarly.push(k); srun = 0; }
       }
-      else if(!(c.off.has(k) || k === today)) run = 0;
+      else if(!(c.off.has(k) || k === today)){ run = 0; srun = 0; }
     }
     d.setDate(d.getDate()+1);
   }
-  return { run, m5, m20, at, early, last: run ? last : null };
+  return { run, srun, m5, m20, at, sat, early, sEarly, last: run ? last : null };
 }
 function weekSun(offset){ const d = new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()-d.getDay()+7*offset); return d; }
 function sunOf(k){ const d = new Date(k+'T00:00:00'); d.setDate(d.getDate()-d.getDay()); return d; }
@@ -530,8 +534,9 @@ function walkHTML(st, ro, isP){
     : `רצף: ${run===1?'יום אחד':run+' ימים'} · עוד ${need===1?'יום':need+' ימים'} ל-₪${fmt(c.bonus)}`;
   let flames = '';
   if(c.streakBonus > 0 && walkWeek === 0){
-    const filled = run > 0 && run % 20 === 0 ? 4 : Math.floor((run % 20) / 5);
-    flames = `<span class="flames" title="${run%20||(run?20:0)} מתוך 20 ימים ברצף (בונוס רצף ₪${fmt(c.streakBonus)})" aria-label="רצף: ${filled} מתוך 4 חמישיות">🔥${[0,1,2,3].map(j=>`<i class="${j<filled?'on':''}"></i>`).join('')}</span>`;
+    const sr = R.srun, justHit = R.last && R.m20[R.m20.length-1] === R.last && !sr;
+    const filled = justHit ? 4 : Math.floor(sr / 5);
+    flames = `<span class="flames" title="${justHit?20:sr} מתוך 20 ימים ברצף (בונוס רצף ₪${fmt(c.streakBonus)})" aria-label="רצף: ${filled} מתוך 4 חמישיות">🔥${[0,1,2,3].map(j=>`<i class="${j<filled?'on':''}"></i>`).join('')}</span>`;
   }
   const arrow = d => `<svg width="12" height="12" viewBox="0 0 14 14" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   return `<div class="walk">
@@ -539,7 +544,7 @@ function walkHTML(st, ro, isP){
       <div class="nav"><button data-wk="-1" ${walkWeek<=-8?'disabled':''} aria-label="שבוע קודם">${arrow('M5 2l5 5-5 5')}</button><span>${label}</span><button data-wk="1" ${walkWeek>=(isP?4:0)?'disabled':''} aria-label="שבוע הבא">${arrow('M9 2L4 7l5 5')}</button></div></div>
     <div class="batt ${full?'full':''}"><div class="cell">${segs}</div><span class="nub"></span></div>
     <div class="ws"><span>${status}</span>${flames}</div>
-    ${isP && !ro && walkWeek === 0 && run % 5 > 0 && R.last ? `<div class="wearly"><button class="linkbtn" data-a="walkearly">🎁 לתת את הבונוס כבר עכשיו</button></div>` : ''}
+    ${isP && !ro && walkWeek === 0 && R.last && (run % 5 > 0 || (c.streakBonus > 0 && R.srun >= 5)) ? `<div class="wearly">${run % 5 > 0 ? `<button class="linkbtn" data-a="walkearly">🎁 לתת את הבונוס כבר עכשיו</button>` : ''}${c.streakBonus > 0 && R.srun >= 5 && !R.sEarly.includes(R.last) ? `<button class="linkbtn" data-a="streakearly">🏆 לסגור את הרצף ולתת בונוס רצף</button>` : ''}</div>` : ''}
   </div>`;
 }
 
@@ -556,7 +561,7 @@ function openWalkInfo(){
       <p><span class="ib">🔋</span>${fullTxt}</p>
       ${streakTxt ? `<p><span class="ib">🔥</span>${streakTxt}</p>` : ''}
     </div>
-    ${isP ? `<p class="hint" style="margin:12px 0 0">הרצף נמשך גם משבוע לשבוע. ימים בלי לימודים לא נספרים ולא שוברים את הרצף; יום לימודים שעבר בלי הליכה מתחיל אותו מחדש.<br>לחיצה על יום בסוללה: הלכה ← אין לימודים ← ריק. ימים בלי לימודים אפשר לסמן גם מראש.<br>אפשר לתת את הבונוס גם לפני 5 ימים (למשל בסוף חודש) בכפתור "לתת את הבונוס כבר עכשיו", שמופיע רק אצלך. אחרי זה הספירה לבונוס הבא מתחילה מחדש, והרצף ל-20 יום נשמר.</p>`
+    ${isP ? `<p class="hint" style="margin:12px 0 0">הרצף נמשך גם משבוע לשבוע. ימים בלי לימודים לא נספרים ולא שוברים את הרצף; יום לימודים שעבר בלי הליכה מתחיל אותו מחדש.<br>לחיצה על יום בסוללה: הלכה ← אין לימודים ← ריק. ימים בלי לימודים אפשר לסמן גם מראש.<br>אפשר לתת את הבונוס גם לפני 5 ימים (למשל בסוף חודש) בכפתור "לתת את הבונוס כבר עכשיו", שמופיע רק אצלך. אחרי זה הספירה לבונוס הבא מתחילה מחדש, והרצף ל-20 יום נשמר.<br>אחרי 5 ימים ברצף לפחות אפשר גם לסגור את הרצף ולתת את בונוס הרצף לפני 20 יום, בכפתור "לסגור את הרצף ולתת בונוס רצף". הספירה ל-20 מתחילה מחדש, והבונוס של כל 5 ימים ממשיך כרגיל.</p>`
           : `<p class="hint" style="margin:12px 0 0">בכל יום שהלכת לבית הספר, תסמני ותראי כמה התקדמת</p>`}
     <button class="primary" data-close style="margin-top:16px">הבנתי</button>`);
 }
@@ -576,6 +581,25 @@ function openWalkEarly(){
       if(!(v>0)){ $('#eer').textContent = 'צריך סכום גדול מאפס'; return; }
       seen('cel5-'+R.last);
       if(await safe(()=>write('kupa_walk_early', { p_date: R.last, p_amount: v }), `₪${fmt(v)} נוספו לקופת הבונוסים של ${N.child} 🎉`)) closeSheet();
+    };
+  });
+}
+
+function openStreakEarly(){
+  const c = walkCfg(S.settings), R = runInfo(c), N = names();
+  if(!R.last || R.srun < 5) return;
+  const fives = Math.floor(R.srun/5);
+  openSheet(`<h3>🏆 בונוס רצף עכשיו</h3>
+    <p class="hint" style="margin:0 0 14px">${esc(N.child)} הלכה ${R.srun} ימים ברצף (${fives===1?'חמישייה אחת':fives+' חמישיות'} מתוך 4). אפשר לסגור את הרצף עכשיו, למשל בסוף חודש, ולתת לה את בונוס הרצף. הספירה ל-20 תתחיל מחדש. הספירה לבונוס של 5 ימים ממשיכה כרגיל.</p>
+    <div class="field big"><label for="sam">סכום בונוס הרצף (₪)</label><input id="sam" type="number" inputmode="decimal" min="0" step="0.5" value="${c.streakBonus}"></div>
+    <div class="err" id="ser"></div>
+    <button class="primary" id="sgo" style="background:var(--mint)">מתן בונוס הרצף</button>
+    <button class="ghost" data-close>ביטול</button>`, ()=>{
+    $('#sgo').onclick = async ()=>{
+      const v = Math.round((+$('#sam').value||0)*100)/100;
+      if(!(v>0)){ $('#ser').textContent = 'צריך סכום גדול מאפס'; return; }
+      seen('cel5-'+R.last); seen('cels-'+R.last);
+      if(await safe(()=>write('kupa_walk_streak_early', { p_date: R.last, p_amount: v }), `🏆 ₪${fmt(v)} נוספו לקופת הבונוסים של ${N.child}`)) closeSheet();
     };
   });
 }
@@ -616,16 +640,18 @@ function pick(a){ return a[Math.floor(Math.random()*a.length)]; }
 function celebrate(k){
   const c = walkCfg(S.settings), N = names(), isP = role==='parent', R = runInfo(c);
   const run = R.at[k] || 5;
-  const streakHit = c.streakBonus > 0 && R.m20.includes(k);
+  const sTx = S.tx.find(t=>String(t.id||'').startsWith('walkstreak-') && String(t.id).endsWith(k));
+  const sAmt = sTx ? (+sTx.amount||0) : c.streakBonus;
+  const streakHit = (c.streakBonus > 0 && R.m20.includes(k)) || !!sTx;
   const earlyTx = S.tx.find(t=>String(t.id||'').startsWith('walkearly-') && String(t.id).endsWith(k));
-  const got = (R.m5.includes(k) ? (c.bonus||0) : 0) + (earlyTx ? (+earlyTx.amount||0) : 0) + (streakHit ? c.streakBonus : 0);
+  const got = (R.m5.includes(k) ? (c.bonus||0) : 0) + (earlyTx ? (+earlyTx.amount||0) : 0) + (streakHit ? sAmt : 0);
   const title = isP ? `${esc(N.child)} הלכה ${run} ימים ברצף!`
     : pick([`כל הכבוד, ${esc(N.child)}!`, `איזה יופי, ${esc(N.child)}!`, `את אלופה, ${esc(N.child)}!`, `וואו, ${esc(N.child)}!`]);
   let body = isP ? `${run} ימי לימודים ברצף של הליכה לבית הספר.` : pick([`הלכת לבית הספר ${run} ימים ברצף. זה ממש לא מובן מאליו!`, `${run} ימים ברצף, יום אחרי יום. זה דורש התמדה, והצלחת!`, `${run} ימים של הליכה לבית הספר ברצף. את יכולה להיות גאה בעצמך!`]);
   if(got > 0) body += `<br><b class="bigplus">+₪${fmt(got)}</b> ${isP?'נוספו לקופת הבונוסים שלה':'נוספו לקופת הבונוסים שלך'}`;
-  if(streakHit) body += `<br>🔥 ${run} ימים ברצף! ${isP?'היא קיבלה':'קיבלת'} גם בונוס רצף של ₪${fmt(c.streakBonus)}.`;
+  if(streakHit) body += sTx && !R.m20.includes(k) ? `<br>🏆 ${isP?'היא קיבלה':'קיבלת'} בונוס רצף של ₪${fmt(sAmt)} על ההתמדה!` : `<br>🔥 ${run} ימים ברצף! ${isP?'היא קיבלה':'קיבלת'} גם בונוס רצף של ₪${fmt(sAmt)}.`;
   else if(c.streakBonus > 0){
-    const need = 20 - run % 20;
+    const need = 20 - (R.sat[k] || run) % 20;
     body += `<br>🔥 עוד ${need} ימים ברצף לבונוס רצף של ₪${fmt(c.streakBonus)}${isP?'.':' — ממשיכים ככה!'}`;
   }
   openSheet(`<div class="cele"><div class="cele-ic">${streakHit?'🏆':'🎉'}</div><h3>${title}</h3><p>${body}</p>
@@ -636,8 +662,8 @@ function maybePrompts(){
   const c = walkCfg(S.settings); if(!c.on) return;
   // 1) a 5-day bonus from the last two weeks that this device hasn't celebrated yet
   const R = runInfo(c), cut = (()=>{ const x = new Date(); x.setDate(x.getDate()-14); return ymd(x); })();
-  const todo = [...R.m5, ...R.early].sort().filter(k=>k >= cut && !lsGet('cel5-'+k));
-  if(todo.length){ todo.forEach(k=>seen('cel5-'+k)); celebrate(todo[todo.length-1]); return; }
+  const todo = [...new Set([...R.m5, ...R.early, ...R.sEarly])].sort().filter(k=>k >= cut && (R.sEarly.includes(k) ? !lsGet('cels-'+k) : !lsGet('cel5-'+k)));
+  if(todo.length){ todo.forEach(k=>{ seen('cel5-'+k); seen('cels-'+k); }); celebrate(todo[todo.length-1]); return; }
   // 2) daily reminder on opening the app (her account): school day, after 8:00, today not marked yet
   if(role !== 'child' || S.canWrite === false) return;
   const now = new Date(), today = ymd(now);
@@ -804,6 +830,7 @@ function renderMain(){
     const id = b.dataset.del;
     // an early walk bonus is undone on the server, which also restores the count toward the next bonus
     if(id.startsWith('walkearly-')) safe(()=>write('kupa_walk_early_undo', { p_id: id }), 'הבונוס בוטל');
+    else if(id.startsWith('walkstreak-')) safe(()=>write('kupa_walk_streak_early_undo', { p_id: id }), 'בונוס הרצף בוטל');
     else safe(()=>store.delTx(id),'נמחק'); });
   app.querySelectorAll('[data-ok]').forEach(b=>b.onclick=()=>approve(b.dataset.ok,true));
   app.querySelectorAll('[data-no]').forEach(b=>b.onclick=()=>approve(b.dataset.no,false));
@@ -847,6 +874,7 @@ function openAction(a){
   if(a==='remind') return openRemind();
   if(a==='transfer') return openTransfer();
   if(a==='walkearly') return openWalkEarly();
+  if(a==='streakearly') return openStreakEarly();
   if(a==='walkinfo') return openWalkInfo();
   const N = names(), st = S.settings, isP = role==='parent', by = isP?'parent':'child';
   if(a==='allow'){
