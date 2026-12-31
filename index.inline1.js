@@ -478,23 +478,25 @@ function walkCfg(st){
 function runInfo(c){
   const today = ymd(new Date());
   const d = c.from ? new Date(c.from+'T00:00:00') : (()=>{ const x = new Date(); x.setHours(0,0,0,0); x.setDate(x.getDate()-63); return x; })();
-  let run = 0, srun = 0, last = null; const m5 = [], m20 = [], at = {}, sat = {}, early = [], sEarly = [];
+  let run = 0, srun = 0, sopen = 0, sdays = 0, wrap = false, last = null; const m5 = [], m20 = [], at = {}, sat = {}, early = [], sEarly = [];
   for(let i=0; i<800; i++){
     const k = ymd(d); if(k > today) break;
     if(c.days.includes(d.getDay())){
       if(c.walks.has(k)){
-        run++; srun++; at[k] = run; sat[k] = srun; last = k; if(run%5===0) m5.push(k);
-        if(srun>=20){ m20.push(k); srun = 0; }
+        if(wrap){ sdays = 0; wrap = false; }
+        run++; srun++; sdays++; at[k] = run; sat[k] = srun; last = k; if(run%5===0) m5.push(k);
+        if(srun>=20){ m20.push(k); srun = 0; sdays = 0; }
+        sopen = srun;
         // a bonus the parent gave early: the count toward the next 5 starts again (the 20-day streak goes on)
-        if(c.resets.has(k)){ early.push(k); const dl = Math.ceil(run/5)*5 - run; run += dl; srun = (srun+dl) % 20; }
+        if(c.resets.has(k)){ early.push(k); const dl = Math.ceil(run/5)*5 - run; run += dl; sopen = srun + dl; srun = sopen % 20; if(sopen >= 20) wrap = true; }
         // a streak bonus the parent gave early (e.g. at the end of a month): the count toward 20 starts again
-        if(c.sresets.has(k)){ sEarly.push(k); srun = 0; }
+        if(c.sresets.has(k)){ sEarly.push(k); srun = 0; sopen = 0; sdays = 0; wrap = false; }
       }
-      else if(!(c.off.has(k) || k === today)){ run = 0; srun = 0; }
+      else if(!(c.off.has(k) || k === today)){ run = 0; srun = 0; sopen = 0; sdays = 0; wrap = false; }
     }
     d.setDate(d.getDate()+1);
   }
-  return { run, srun, m5, m20, at, sat, early, sEarly, last: run ? last : null };
+  return { run, srun, sopen, sdays, m5, m20, at, sat, early, sEarly, last: run ? last : null };
 }
 function weekSun(offset){ const d = new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()-d.getDay()+7*offset); return d; }
 function sunOf(k){ const d = new Date(k+'T00:00:00'); d.setDate(d.getDate()-d.getDay()); return d; }
@@ -534,9 +536,9 @@ function walkHTML(st, ro, isP){
     : `רצף: ${run===1?'יום אחד':run+' ימים'} · עוד ${need===1?'יום':need+' ימים'} ל-₪${fmt(c.bonus)}`;
   let flames = '';
   if(c.streakBonus > 0 && walkWeek === 0){
-    const sr = R.srun, justHit = R.last && R.m20[R.m20.length-1] === R.last && !sr;
-    const filled = justHit ? 4 : Math.floor(sr / 5);
-    flames = `<span class="flames" title="${justHit?20:sr} מתוך 20 ימים ברצף (בונוס רצף ₪${fmt(c.streakBonus)})" aria-label="רצף: ${filled} מתוך 4 חמישיות">🔥${[0,1,2,3].map(j=>`<i class="${j<filled?'on':''}"></i>`).join('')}</span>`;
+    const sr = R.sopen, justHit = R.last && R.m20[R.m20.length-1] === R.last && !sr;
+    const filled = justHit ? 4 : Math.min(4, Math.floor(sr / 5));
+    flames = `<span class="flames" title="${justHit?20:Math.min(20,sr)} מתוך 20 ימים ברצף (בונוס רצף ₪${fmt(c.streakBonus)})" aria-label="רצף: ${filled} מתוך 4 חמישיות">🔥${[0,1,2,3].map(j=>`<i class="${j<filled?'on':''}"></i>`).join('')}</span>`;
   }
   const arrow = d => `<svg width="12" height="12" viewBox="0 0 14 14" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   return `<div class="walk">
@@ -544,7 +546,7 @@ function walkHTML(st, ro, isP){
       <div class="nav"><button data-wk="-1" ${walkWeek<=-8?'disabled':''} aria-label="שבוע קודם">${arrow('M5 2l5 5-5 5')}</button><span>${label}</span><button data-wk="1" ${walkWeek>=(isP?4:0)?'disabled':''} aria-label="שבוע הבא">${arrow('M9 2L4 7l5 5')}</button></div></div>
     <div class="batt ${full?'full':''}"><div class="cell">${segs}</div><span class="nub"></span></div>
     <div class="ws"><span>${status}</span>${flames}</div>
-    ${isP && !ro && walkWeek === 0 && R.last && (run % 5 > 0 || (c.streakBonus > 0 && R.srun >= 5)) ? `<div class="wearly">${run % 5 > 0 ? `<button class="linkbtn" data-a="walkearly">🎁 לתת את הבונוס כבר עכשיו</button>` : ''}${c.streakBonus > 0 && R.srun >= 5 && !R.sEarly.includes(R.last) ? `<button class="linkbtn" data-a="streakearly">🏆 לסגור את הרצף ולתת בונוס רצף</button>` : ''}</div>` : ''}
+    ${isP && !ro && walkWeek === 0 && R.last && (run % 5 > 0 || (c.streakBonus > 0 && R.sopen >= 5 && !R.sEarly.includes(R.last))) ? `<div class="wearly">${run % 5 > 0 ? `<button class="linkbtn" data-a="walkearly">🎁 לתת את הבונוס כבר עכשיו</button>` : ''}${c.streakBonus > 0 && R.sopen >= 5 && !R.sEarly.includes(R.last) ? `<button class="linkbtn" data-a="streakearly">🏆 לסגור את הרצף ולתת בונוס רצף</button>` : ''}</div>` : ''}
   </div>`;
 }
 
@@ -587,10 +589,10 @@ function openWalkEarly(){
 
 function openStreakEarly(){
   const c = walkCfg(S.settings), R = runInfo(c), N = names();
-  if(!R.last || R.srun < 5) return;
-  const fives = Math.floor(R.srun/5);
+  if(!R.last || R.sopen < 5) return;
+  const fives = Math.min(4, Math.floor(R.sopen/5));
   openSheet(`<h3>🏆 בונוס רצף עכשיו</h3>
-    <p class="hint" style="margin:0 0 14px">${esc(N.child)} הלכה ${R.srun} ימים ברצף (${fives===1?'חמישייה אחת':fives+' חמישיות'} מתוך 4). אפשר לסגור את הרצף עכשיו, למשל בסוף חודש, ולתת לה את בונוס הרצף. הספירה ל-20 תתחיל מחדש. הספירה לבונוס של 5 ימים ממשיכה כרגיל.</p>
+    <p class="hint" style="margin:0 0 14px">${esc(N.child)} הלכה ${R.sdays} ימים ברצף (${fives===1?'חמישייה אחת':fives+' חמישיות'} מתוך 4). אפשר לסגור את הרצף עכשיו, למשל בסוף חודש, ולתת לה את בונוס הרצף. הספירה ל-20 תתחיל מחדש. הספירה לבונוס של 5 ימים ממשיכה כרגיל.</p>
     <div class="field big"><label for="sam">סכום בונוס הרצף (₪)</label><input id="sam" type="number" inputmode="decimal" min="0" step="0.5" value="${c.streakBonus}"></div>
     <div class="err" id="ser"></div>
     <button class="primary" id="sgo" style="background:var(--mint)">מתן בונוס הרצף</button>
